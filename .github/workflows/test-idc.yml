@@ -9,6 +9,6 @@ jobs:
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::394281571893:role/githubaction-ecr-push
+          role-to-assume: PASTE_YOUR_ROLE_ARN_HERE
           aws-region: us-east-1
       - run: aws sts get-caller-identity
