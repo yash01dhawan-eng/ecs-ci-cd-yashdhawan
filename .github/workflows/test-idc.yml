@@ -1,0 +1,14 @@
+name: Test OIDC
+on: [workflow_dispatch]
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::394281571893:role/githubaction-ecr-push
+          aws-region: us-east-1
+      - run: aws sts get-caller-identity
