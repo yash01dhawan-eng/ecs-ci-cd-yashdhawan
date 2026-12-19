@@ -60,3 +60,42 @@ jobs:
         run: |
           docker tag sample-cicd-app:$IMAGE_TAG $REGISTRY/$REPOSITORY:$IMAGE_TAG
           docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
+
+  deploy-green:
+    needs: build-and-push
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: green-approval
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::394281571893:role/githubaction-ecs-deploy
+          aws-region: us-east-1
+      - name: Deploy new image to green
+        env:
+          IMAGE: 394281571893.dkr.ecr.us-east-1.amazonaws.com/sample-cicd-app:${{ github.sha }}
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition sample-cicd-app-green \
+            --query taskDefinition > task.json
+          jq --arg IMAGE "$IMAGE" '
+            .containerDefinitions[0].image = $IMAGE
+            | del(.taskDefinitionArn, .revision, .status,
+                  .requiresAttributes, .compatibilities,
+                  .registeredAt, .registeredBy)
+          ' task.json > new-task.json
+          NEW_REVISION=$(aws ecs register-task-definition \
+            --cli-input-json file://new-task.json \
+            --query 'taskDefinition.taskDefinitionArn' --output text)
+          echo "New revision: $NEW_REVISION"
+          aws ecs update-service \
+            --cluster sample-cicd-cluster \
+            --service sample-cicd-green \
+            --task-definition "$NEW_REVISION" > /dev/null
+          aws ecs wait services-stable \
+            --cluster sample-cicd-cluster \
+            --services sample-cicd-green
+          echo "Green is stable on the new image"
