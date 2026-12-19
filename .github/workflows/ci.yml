@@ -99,3 +99,24 @@ jobs:
             --cluster sample-cicd-cluster \
             --services sample-cicd-green
           echo "Green is stable on the new image"
+
+  smoke-test:
+    needs: deploy-green
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check green health
+        env:
+          ALB_DNS: ${{ vars.ALB_DNS }}
+        run: |
+          for i in 1 2 3 4 5; do
+            BODY=$(curl -s -H "X-Test: green" "http://$ALB_DNS/health" || true)
+            echo "Attempt $i: $BODY"
+            if echo "$BODY" | grep -q '"status":"ok"'; then
+              echo "Smoke test passed"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Smoke test failed"
+          exit 1
