@@ -120,3 +120,50 @@ jobs:
           done
           echo "Smoke test failed"
           exit 1
+
+  shift-traffic:
+    needs: smoke-test
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::394281571893:role/githubaction-ecs-deploy
+          aws-region: us-east-1
+      - name: Shift traffic to green and verify
+        env:
+          ALB_DNS: ${{ vars.ALB_DNS }}
+        run: |
+          LB_ARN=$(aws elbv2 describe-load-balancers \
+            --names sample-cicd-alb \
+            --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+          LISTENER_ARN=$(aws elbv2 describe-listeners \
+            --load-balancer-arn "$LB_ARN" \
+            --query 'Listeners[?Port==`80`].ListenerArn | [0]' --output text)
+          BLUE_TG=$(aws elbv2 describe-target-groups \
+            --names sample-cicd-blue \
+            --query 'TargetGroups[0].TargetGroupArn' --output text)
+          GREEN_TG=$(aws elbv2 describe-target-groups \
+            --names sample-cicd-green \
+            --query 'TargetGroups[0].TargetGroupArn' --output text)
+          shift() {
+            aws elbv2 modify-listener \
+              --listener-arn "$LISTENER_ARN" \
+              --default-actions "[{\"Type\":\"forward\",\"ForwardConfig\":{\"TargetGroups\":[{\"TargetGroupArn\":\"$BLUE_TG\",\"Weight\":$1},{\"TargetGroupArn\":\"$GREEN_TG\",\"Weight\":$2}],\"TargetGroupStickinessConfig\":{\"Enabled\":false}}}]" > /dev/null
+          }
+          echo "Shifting traffic: blue 0, green 100"
+          shift 0 100
+          sleep 15
+          BODY=$(curl -s "http://$ALB_DNS/health" || true)
+          echo "Public check: $BODY"
+          if echo "$BODY" | grep -q '"status":"ok"'; then
+            echo "Traffic shift verified"
+          else
+            echo "Verify failed, rolling back to blue"
+            shift 100 0
+            exit 1
+          fi
