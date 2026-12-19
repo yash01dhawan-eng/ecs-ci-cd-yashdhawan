@@ -6,7 +6,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 # Stage 2: asal image, ismein npm nahi aayega
 FROM node:26-alpine
-RUN apk update && apk upgrade --no-cache
+RUN apk update && apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
