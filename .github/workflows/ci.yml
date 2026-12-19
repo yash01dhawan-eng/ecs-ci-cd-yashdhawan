@@ -16,28 +16,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm audit --audit-level=high
+
   build-and-push:
+    needs: test
     runs-on: ubuntu-24.04
     permissions:
       id-token: write
       contents: read
     steps:
       - uses: actions/checkout@v7
-
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::394281571893:role/githubaction-ecr-push
           aws-region: us-east-1
-
       - id: ecr-login
         uses: aws-actions/amazon-ecr-login@v2
-
       - name: Build and push image
         env:
           REGISTRY: ${{ steps.ecr-login.outputs.registry }}
-          REPO: sample-cicd-app
-          TAG: ${{ github.sha }}
+          REPOSITORY: sample-cicd-app
+          IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -t $REGISTRY/$REPO:$TAG .
-          docker push $REGISTRY/$REPO:$TAG
-          echo "Pushed image: $REGISTRY/$REPO:$TAG"
+          docker build -t "$REGISTRY/$REPOSITORY:$IMAGE_TAG" .
+          docker push "$REGISTRY/$REPOSITORY:$IMAGE_TAG"
