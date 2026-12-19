@@ -144,11 +144,13 @@ jobs:
         run: |
           terraform init
           terraform apply tfplan
+      - name: Wait for green service to stabilise
+        run: aws ecs wait services-stable --cluster sample-cicd-cluster --services sample-cicd-green --region "$AWS_REGION"
       - name: Green smoke test
         env:
           ALB_DNS: ${{ vars.ALB_DNS }}
         run: |
-          for attempt in 1 2 3 4 5; do
+          for attempt in $(seq 1 12); do
             if curl -fsS -H "X-Test: green" "http://$ALB_DNS/health" | grep -q '"status":"ok"'; then
               echo "Green smoke test passed"
               exit 0
@@ -247,11 +249,13 @@ jobs:
         run: |
           terraform init
           terraform apply tfplan
+      - name: Wait for blue service to stabilise
+        run: aws ecs wait services-stable --cluster sample-cicd-cluster --services sample-cicd-blue --region "$AWS_REGION"
       - name: Blue smoke test
         env:
           ALB_DNS: ${{ vars.ALB_DNS }}
         run: |
-          for attempt in 1 2 3 4 5; do
+          for attempt in $(seq 1 12); do
             if curl -fsS "http://$ALB_DNS/health" | grep -q '"status":"ok"'; then
               echo "Blue smoke test passed"
               exit 0
