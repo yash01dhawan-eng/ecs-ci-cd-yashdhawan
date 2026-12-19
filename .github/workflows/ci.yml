@@ -61,63 +61,54 @@ jobs:
           docker tag sample-cicd-app:$IMAGE_TAG $REGISTRY/$REPOSITORY:$IMAGE_TAG
           docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
 
-  deploy-green:
+  open-green-pr:
     needs: build-and-push
-    if: vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    environment: green-approval
     permissions:
+      contents: write
+      pull-requests: write
       id-token: write
-      contents: read
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: arn:aws:iam::394281571893:role/githubaction-ecs-deploy
+          role-to-assume: arn:aws:iam::394281571893:role/githubaction-terraform
           aws-region: us-east-1
-      - name: Deploy new image to green
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: Update green image and open PR
         env:
+          GH_TOKEN: ${{ github.token }}
           IMAGE: 394281571893.dkr.ecr.us-east-1.amazonaws.com/sample-cicd-app:${{ github.sha }}
         run: |
-          aws ecs describe-task-definition \
-            --task-definition sample-cicd-app-green \
-            --query taskDefinition > task.json
-          jq --arg IMAGE "$IMAGE" '
-            .containerDefinitions[0].image = $IMAGE
-            | del(.taskDefinitionArn, .revision, .status,
-                  .requiresAttributes, .compatibilities,
-                  .registeredAt, .registeredBy)
-          ' task.json > new-task.json
-          NEW_REVISION=$(aws ecs register-task-definition \
-            --cli-input-json file://new-task.json \
-            --query 'taskDefinition.taskDefinitionArn' --output text)
-          echo "New revision: $NEW_REVISION"
-          aws ecs update-service \
-            --cluster sample-cicd-cluster \
-            --service sample-cicd-green \
-            --task-definition "$NEW_REVISION" > /dev/null
-          aws ecs wait services-stable \
-            --cluster sample-cicd-cluster \
-            --services sample-cicd-green
-          echo "Green is stable on the new image"
-
-  smoke-test:
-    needs: deploy-green
-    if: vars.DEPLOY_ENABLED == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check green health
-        env:
-          ALB_DNS: ${{ vars.ALB_DNS }}
-        run: |
-          for i in 1 2 3 4 5; do
-            BODY=$(curl -s -H "X-Test: green" "http://$ALB_DNS/health" || true)
-            echo "Attempt $i: $BODY"
-            if echo "$BODY" | grep -q '"status":"ok"'; then
-              echo "Smoke test passed"
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "Smoke test failed"
-          exit 1
-
+          set -euo pipefail
+          BRANCH="release/green-${GITHUB_SHA}"
+          git switch -c "$BRANCH"
+          perl -0777 -pi -e 's#^green_image\s*=.*$#green_image = "'"$IMAGE"'"#m' infra/practice-stack/terraform.tfvars
+          if git diff --quiet -- infra/practice-stack/terraform.tfvars; then
+            echo "Green already points at this image. No PR needed."
+            exit 0
+          fi
+          terraform -chdir=infra/practice-stack fmt -check -recursive
+          terraform -chdir=infra/practice-stack init -input=false
+          terraform -chdir=infra/practice-stack validate
+          terraform -chdir=infra/practice-stack plan -input=false -no-color > /tmp/terraform-plan.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add infra/practice-stack/terraform.tfvars
+          git commit -m "Release ${GITHUB_SHA} to green"
+          git push --set-upstream origin "$BRANCH"
+          {
+            echo "Candidate image: \`$IMAGE\`"
+            echo
+            echo "Merging this PR approves deploying this image to green only. Blue is unchanged."
+            echo
+            echo '```text'
+            tail -n 80 /tmp/terraform-plan.txt
+            echo '```'
+          } > /tmp/pr-body.md
+          gh pr create --base main --head "$BRANCH" --title "Release ${GITHUB_SHA} to green" --body-file /tmp/pr-body.md
