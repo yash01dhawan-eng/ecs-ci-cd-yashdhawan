@@ -73,10 +73,6 @@ resource "aws_lb_listener" "http" {
         arn    = aws_lb_target_group.green.arn
         weight = 0
       }
-
-      stickiness {
-        enabled = false
-      }
     }
   }
 }
