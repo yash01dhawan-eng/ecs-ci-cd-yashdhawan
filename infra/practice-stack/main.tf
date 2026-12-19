@@ -262,6 +262,10 @@ resource "aws_ecs_service" "blue" {
     container_port   = 3000
   }
 
+  lifecycle {
+    ignore_changes = [task_definition]
+  }
+
   depends_on = [aws_lb_listener.http]
 }
 
@@ -290,6 +294,10 @@ resource "aws_ecs_service" "green" {
     target_group_arn = aws_lb_target_group.green.arn
     container_name   = "Main"
     container_port   = 3000
+  }
+
+  lifecycle {
+    ignore_changes = [task_definition]
   }
 
   depends_on = [aws_lb_listener.http]

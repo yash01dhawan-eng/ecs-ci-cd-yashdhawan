@@ -1,0 +1,124 @@
+name: Promote to Blue
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Commit SHA tested on green
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ci-refs/heads/main
+  cancel-in-progress: false
+
+jobs:
+  promote-blue:
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      id-token: write
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::394281571893:role/githubaction-ecs-deploy
+          aws-region: us-east-1
+
+      - name: Promote tested green image to blue
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          ALB_DNS: ${{ vars.ALB_DNS }}
+          DEPLOY_ENABLED: ${{ vars.DEPLOY_ENABLED }}
+        run: |
+          if [ "$DEPLOY_ENABLED" != "true" ]; then
+            echo "DEPLOY_ENABLED is not true. Refusing to promote."
+            exit 1
+          fi
+
+          if ! echo "$CANDIDATE_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "candidate_sha must be a full 40-character commit SHA."
+            exit 1
+          fi
+
+          IMAGE="394281571893.dkr.ecr.us-east-1.amazonaws.com/sample-cicd-app:$CANDIDATE_SHA"
+          echo "Candidate image: $IMAGE"
+
+          GREEN_TASK_DEF=$(aws ecs describe-services \
+            --cluster sample-cicd-cluster \
+            --services sample-cicd-green \
+            --query 'services[0].taskDefinition' --output text)
+          GREEN_IMAGE=$(aws ecs describe-task-definition \
+            --task-definition "$GREEN_TASK_DEF" \
+            --query 'taskDefinition.containerDefinitions[0].image' --output text)
+          echo "Green is running: $GREEN_IMAGE"
+
+          if [ "$GREEN_IMAGE" != "$IMAGE" ]; then
+            echo "Green is not running the candidate image. Refusing to promote an untested image."
+            exit 1
+          fi
+
+          PREVIOUS_BLUE_TASK_DEF=$(aws ecs describe-services \
+            --cluster sample-cicd-cluster \
+            --services sample-cicd-blue \
+            --query 'services[0].taskDefinition' --output text)
+          echo "Blue current revision: $PREVIOUS_BLUE_TASK_DEF"
+
+          rollback_blue() {
+            echo "Rolling blue back to $PREVIOUS_BLUE_TASK_DEF"
+            aws ecs update-service \
+              --cluster sample-cicd-cluster \
+              --service sample-cicd-blue \
+              --task-definition "$PREVIOUS_BLUE_TASK_DEF" > /dev/null
+            aws ecs wait services-stable \
+              --cluster sample-cicd-cluster \
+              --services sample-cicd-blue
+          }
+
+          aws ecs describe-task-definition \
+            --task-definition "$PREVIOUS_BLUE_TASK_DEF" \
+            --query taskDefinition > blue-task.json
+          jq --arg IMAGE "$IMAGE" '
+            .containerDefinitions[0].image = $IMAGE
+            | del(.taskDefinitionArn, .revision, .status,
+                  .requiresAttributes, .compatibilities,
+                  .registeredAt, .registeredBy)
+          ' blue-task.json > new-blue-task.json
+
+          NEW_REVISION=$(aws ecs register-task-definition \
+            --cli-input-json file://new-blue-task.json \
+            --query 'taskDefinition.taskDefinitionArn' --output text)
+          echo "Blue new revision: $NEW_REVISION"
+
+          aws ecs update-service \
+            --cluster sample-cicd-cluster \
+            --service sample-cicd-blue \
+            --task-definition "$NEW_REVISION" > /dev/null
+
+          if ! aws ecs wait services-stable \
+            --cluster sample-cicd-cluster \
+            --services sample-cicd-blue; then
+            echo "Blue did not become stable."
+            rollback_blue
+            exit 1
+          fi
+
+          BODY=""
+          for i in 1 2 3 4 5; do
+            BODY=$(curl -s "http://$ALB_DNS/health" || true)
+            echo "Public health attempt $i: $BODY"
+            if echo "$BODY" | grep -q '"status":"ok"'; then
+              break
+            fi
+            sleep 10
+          done
+
+          if ! echo "$BODY" | grep -q '"status":"ok"'; then
+            echo "Public health check failed."
+            rollback_blue
+            exit 1
+          fi
+
+          echo "Promotion complete. Blue is running the image tested on green: $IMAGE"
