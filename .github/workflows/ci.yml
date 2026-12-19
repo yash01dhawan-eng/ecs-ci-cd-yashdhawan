@@ -36,17 +36,27 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t sample-cicd-app:${{ github.sha }} .
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: sample-cicd-app:${{ github.sha }}
+          format: table
+          exit-code: '1'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::394281571893:role/githubaction-ecr-push
           aws-region: us-east-1
       - id: ecr-login
         uses: aws-actions/amazon-ecr-login@v2
-      - name: Build and push image
+      - name: Push image to ECR
         env:
           REGISTRY: ${{ steps.ecr-login.outputs.registry }}
           REPOSITORY: sample-cicd-app
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -t "$REGISTRY/$REPOSITORY:$IMAGE_TAG" .
-          docker push "$REGISTRY/$REPOSITORY:$IMAGE_TAG"
+          docker tag sample-cicd-app:$IMAGE_TAG $REGISTRY/$REPOSITORY:$IMAGE_TAG
+          docker push $REGISTRY/$REPOSITORY:$IMAGE_TAG
