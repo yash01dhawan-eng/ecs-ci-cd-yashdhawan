@@ -148,9 +148,9 @@ jobs:
       - name: Wait for green service to stabilise
         run: aws ecs wait services-stable --cluster sample-cicd-cluster --services sample-cicd-green --region "$AWS_REGION"
       - name: Green smoke test
-        env:
-          ALB_DNS: ${{ vars.ALB_DNS }}
         run: |
+          ALB_DNS="$(terraform -chdir=infra/practice-stack output -raw alb_dns_name)"
+          echo "Testing at $ALB_DNS"
           for attempt in $(seq 1 12); do
             if curl -fsS -H "X-Test: green" "http://$ALB_DNS/health" | grep -q '"status":"ok"'; then
               echo "Green smoke test passed"
@@ -253,9 +253,9 @@ jobs:
       - name: Wait for blue service to stabilise
         run: aws ecs wait services-stable --cluster sample-cicd-cluster --services sample-cicd-blue --region "$AWS_REGION"
       - name: Blue smoke test
-        env:
-          ALB_DNS: ${{ vars.ALB_DNS }}
         run: |
+          ALB_DNS="$(terraform -chdir=infra/practice-stack output -raw alb_dns_name)"
+          echo "Testing at $ALB_DNS"
           for attempt in $(seq 1 12); do
             if curl -fsS "http://$ALB_DNS/health" | grep -q '"status":"ok"'; then
               echo "Blue smoke test passed"
