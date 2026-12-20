@@ -23,30 +23,6 @@ resource "aws_security_group" "alb" {
   }
 }
 
-resource "aws_lb_target_group" "blue" {
-  name        = "sample-cicd-blue"
-  port        = 3000
-  protocol    = "HTTP"
-  target_type = "ip"
-  vpc_id      = data.aws_vpc.existing.id
-
-  health_check {
-    path = "/"
-  }
-}
-
-resource "aws_lb_target_group" "green" {
-  name        = "sample-cicd-green"
-  port        = 3000
-  protocol    = "HTTP"
-  target_type = "ip"
-  vpc_id      = data.aws_vpc.existing.id
-
-  health_check {
-    path = "/"
-  }
-}
-
 resource "aws_lb" "main" {
   name               = "sample-cicd-alb"
   internal           = false
@@ -65,12 +41,12 @@ resource "aws_lb_listener" "http" {
 
     forward {
       target_group {
-        arn    = aws_lb_target_group.blue.arn
+        arn    = module.blue.target_group_arn
         weight = 9
       }
 
       target_group {
-        arn    = aws_lb_target_group.green.arn
+        arn    = module.green.target_group_arn
         weight = 0
       }
     }
@@ -83,7 +59,7 @@ resource "aws_lb_listener_rule" "green_header" {
 
   action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.green.arn
+    target_group_arn = module.green.target_group_arn
   }
 
   condition {
@@ -100,8 +76,9 @@ resource "aws_lb_listener_rule" "host_green_header" {
 
   action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.green.arn
+    target_group_arn = module.green.target_group_arn
   }
+
   condition {
     host_header {
       values = ["green.internal.local"]
@@ -157,61 +134,6 @@ resource "aws_cloudwatch_log_group" "app" {
   retention_in_days = 7
 }
 
-resource "aws_ecs_task_definition" "blue" {
-  family                   = "sample-cicd-app-blue"
-  requires_compatibilities = ["FARGATE"]
-  network_mode             = "awsvpc"
-  cpu                      = "256"
-  memory                   = "512"
-  execution_role_arn       = aws_iam_role.ecs_execution.arn
-
-  container_definitions = jsonencode([{
-    name      = "Main"
-    image     = var.blue_image
-    essential = true
-    portMappings = [{
-      containerPort = 3000
-      protocol      = "tcp"
-    }]
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        awslogs-group         = aws_cloudwatch_log_group.app.name
-        awslogs-region        = var.aws_region
-        awslogs-stream-prefix = "blue"
-      }
-    }
-  }])
-}
-
-resource "aws_ecs_task_definition" "green" {
-  family                   = "sample-cicd-app-green"
-  requires_compatibilities = ["FARGATE"]
-  network_mode             = "awsvpc"
-  cpu                      = "256"
-  memory                   = "512"
-  execution_role_arn       = aws_iam_role.ecs_execution.arn
-
-  container_definitions = jsonencode([{
-    name      = "Main"
-    image     = var.green_image
-    essential = true
-    portMappings = [{
-      containerPort = 3000
-      protocol      = "tcp"
-    }]
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        awslogs-group         = aws_cloudwatch_log_group.app.name
-        awslogs-region        = var.aws_region
-        awslogs-stream-prefix = "green"
-      }
-    }
-  }])
-}
-
-
 resource "aws_security_group" "task" {
   name        = "sample-cicd-task-sg"
   description = "ECS tasks, traffic only from the ALB"
@@ -223,7 +145,6 @@ resource "aws_security_group" "task" {
     to_port         = 3000
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
-
   }
 
   egress {
@@ -235,64 +156,34 @@ resource "aws_security_group" "task" {
   }
 }
 
-resource "aws_ecs_service" "blue" {
-  name            = "sample-cicd-blue"
-  cluster         = aws_ecs_cluster.main.id
-  task_definition = aws_ecs_task_definition.blue.arn
-  desired_count   = 1
-  launch_type     = "FARGATE"
+module "blue" {
+  source = "./modules/ecs"
 
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
-
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
-  }
-
-  network_configuration {
-    subnets          = var.public_subnet_ids
-    security_groups  = [aws_security_group.task.id]
-    assign_public_ip = true
-  }
-
-  load_balancer {
-    target_group_arn = aws_lb_target_group.blue.arn
-    container_name   = "Main"
-    container_port   = 3000
-  }
+  name                   = "blue"
+  image                  = var.blue_image
+  vpc_id                 = data.aws_vpc.existing.id
+  cluster_id             = aws_ecs_cluster.main.id
+  subnet_ids             = var.public_subnet_ids
+  task_security_group_id = aws_security_group.task.id
+  execution_role_arn     = aws_iam_role.ecs_execution.arn
+  log_group_name         = aws_cloudwatch_log_group.app.name
+  aws_region             = var.aws_region
 
   depends_on = [aws_lb_listener.http]
 }
 
-resource "aws_ecs_service" "green" {
-  name            = "sample-cicd-green"
-  cluster         = aws_ecs_cluster.main.id
-  task_definition = aws_ecs_task_definition.green.arn
-  desired_count   = 1
-  launch_type     = "FARGATE"
+module "green" {
+  source = "./modules/ecs"
 
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
-
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
-  }
-
-  network_configuration {
-    subnets          = var.public_subnet_ids
-    security_groups  = [aws_security_group.task.id]
-    assign_public_ip = true
-  }
-
-  load_balancer {
-    target_group_arn = aws_lb_target_group.green.arn
-    container_name   = "Main"
-    container_port   = 3000
-  }
+  name                   = "green"
+  image                  = var.green_image
+  vpc_id                 = data.aws_vpc.existing.id
+  cluster_id             = aws_ecs_cluster.main.id
+  subnet_ids             = var.public_subnet_ids
+  task_security_group_id = aws_security_group.task.id
+  execution_role_arn     = aws_iam_role.ecs_execution.arn
+  log_group_name         = aws_cloudwatch_log_group.app.name
+  aws_region             = var.aws_region
 
   depends_on = [aws_lb_listener.http]
 }
-
-
