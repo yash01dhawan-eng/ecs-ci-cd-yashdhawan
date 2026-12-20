@@ -42,3 +42,9 @@ variable "aws_region" {
   description = "Region where logs are sent"
   type        = string
 }
+
+variable "listener_arn" {
+  description = "Listener that must exist before the service is created"
+  type        = string
+}
+

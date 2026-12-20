@@ -168,8 +168,8 @@ module "blue" {
   execution_role_arn     = aws_iam_role.ecs_execution.arn
   log_group_name         = aws_cloudwatch_log_group.app.name
   aws_region             = var.aws_region
+  listener_arn           = aws_lb_listener.http.arn
 
-  depends_on = [aws_lb_listener.http]
 }
 
 module "green" {
@@ -184,6 +184,6 @@ module "green" {
   execution_role_arn     = aws_iam_role.ecs_execution.arn
   log_group_name         = aws_cloudwatch_log_group.app.name
   aws_region             = var.aws_region
+  listener_arn           = aws_lb_listener.http.arn
 
-  depends_on = [aws_lb_listener.http]
 }

@@ -69,4 +69,9 @@ resource "aws_ecs_service" "this" {
     container_name   = "Main"
     container_port   = 3000
   }
+  depends_on = [terraform_data.listener_ready]
+}
+
+resource "terraform_data" "listener_ready" {
+  input = var.listener_arn
 }
